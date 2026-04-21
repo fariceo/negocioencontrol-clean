@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<factura id="comprobante" version="1.1.0">
+    <infoTributaria>
+        <ambiente>1</ambiente>
+        <tipoEmision>1</tipoEmision>
+        <razonSocial>keidy distribuidora</razonSocial>
+        <nombreComercial>keidy distribuidora</nombreComercial>
+        <ruc>11401126915</ruc>
+        <claveAcceso>01042026011140112691510010010000000037720120613</claveAcceso>
+        <codDoc>01</codDoc>
+        <estab>001</estab>
+        <ptoEmi>001</ptoEmi>
+        <secuencial>000000003</secuencial>
+        <dirMatriz>Av. 30 de octubre y 12 de febrero</dirMatriz>
+    </infoTributaria>
+
+    <infoFactura>
+        <fechaEmision>01/04/2026</fechaEmision>
+        <dirEstablecimiento>Av. 30 de octubre y 12 de febrero</dirEstablecimiento>
+        <obligadoContabilidad>NO</obligadoContabilidad>
+        <tipoIdentificacionComprador>07</tipoIdentificacionComprador>
+        <razonSocialComprador>darwin</razonSocialComprador>
+        <identificacionComprador>10192921</identificacionComprador>
+        <totalSinImpuestos>3.26</totalSinImpuestos>
+        <totalDescuento>0.00</totalDescuento>
+        <totalConImpuestos>
+            
+    <totalImpuesto>
+        <codigo>2</codigo>
+        <codigoPorcentaje>4</codigoPorcentaje>
+        <baseImponible>3.26</baseImponible>
+        <valor>0.49</valor>
+    </totalImpuesto>
+        </totalConImpuestos>
+        <propina>0.00</propina>
+        <importeTotal>3.75</importeTotal>
+        <moneda>DOLAR</moneda>
+        <pagos>
+            <pago>
+                <formaPago>01</formaPago>
+                <total>3.75</total>
+                <plazo>0</plazo>
+                <unidadTiempo>dias</unidadTiempo>
+            </pago>
+        </pagos>
+    </infoFactura>
+
+    <detalles>
+        
+    <detalle>
+        <codigoPrincipal>001</codigoPrincipal>
+        <descripcion>Avena en ojuelas</descripcion>
+        <cantidad>1.00</cantidad>
+        <precioUnitario>0.75</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>0.75</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>4</codigoPorcentaje>
+                <tarifa>15.00</tarifa>
+                <baseImponible>0.75</baseImponible>
+                <valor>0.11</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    <detalle>
+        <codigoPrincipal>002</codigoPrincipal>
+        <descripcion>Cubeta de huevos</descripcion>
+        <cantidad>1.00</cantidad>
+        <precioUnitario>3.00</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>3.00</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>4</codigoPorcentaje>
+                <tarifa>15.00</tarifa>
+                <baseImponible>3.00</baseImponible>
+                <valor>0.45</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    </detalles>
+</factura>

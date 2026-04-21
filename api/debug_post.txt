@@ -1,0 +1,1 @@
+{"usuario":"Katalinapati.19@gmail.com","id_producto":"179","estado":"activo","cantidad":"1","negocio":"keidy"}

@@ -1,0 +1,4 @@
+.env
+*.log
+*.key
+negocios/modulos/gcs-key.json

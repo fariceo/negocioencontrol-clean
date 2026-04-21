@@ -1,0 +1,24 @@
+Array
+(
+    [descripcion] => usjwj
+    [stock_inicial] => 1
+    [precio] => 1
+    [codigo_barra] => 0000
+    [categoria] => kkjuj
+    [action] => crear
+    [nombre_bd] => keidy
+    [producto] => pan
+    [cantidad] => 1
+)
+Array
+(
+    [imagen] => Array
+        (
+            [name] => producto.jpg
+            [type] => 
+            [tmp_name] => 
+            [error] => 1
+            [size] => 0
+        )
+
+)

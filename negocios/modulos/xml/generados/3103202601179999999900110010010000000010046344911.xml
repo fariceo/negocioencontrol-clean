@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<factura id="comprobante" version="1.1.0">
+    <infoTributaria>
+        <ambiente>1</ambiente>
+        <tipoEmision>1</tipoEmision>
+        <razonSocial>MI NEGOCIO S.A.</razonSocial>
+        <nombreComercial>Mi Negocio</nombreComercial>
+        <ruc>1799999999001</ruc>
+        <claveAcceso>3103202601179999999900110010010000000010046344911</claveAcceso>
+        <codDoc>01</codDoc>
+        <estab>001</estab>
+        <ptoEmi>001</ptoEmi>
+        <secuencial>000000001</secuencial>
+        <dirMatriz>Quito, Ecuador</dirMatriz>
+    </infoTributaria>
+
+    <infoFactura>
+        <fechaEmision>31/03/2026</fechaEmision>
+        <dirEstablecimiento>Quito, Ecuador</dirEstablecimiento>
+        <obligadoContabilidad>NO</obligadoContabilidad>
+        <tipoIdentificacionComprador>07</tipoIdentificacionComprador>
+        <razonSocialComprador>pepe</razonSocialComprador>
+        <identificacionComprador>1720753894001</identificacionComprador>
+        <totalSinImpuestos>2.48</totalSinImpuestos>
+        <totalDescuento>0.00</totalDescuento>
+        <totalConImpuestos>
+            
+    <totalImpuesto>
+        <codigo>2</codigo>
+        <codigoPorcentaje>2</codigoPorcentaje>
+        <baseImponible>2.48</baseImponible>
+        <valor>0.37</valor>
+    </totalImpuesto>
+        </totalConImpuestos>
+        <propina>0.00</propina>
+        <importeTotal>2.85</importeTotal>
+        <moneda>DOLAR</moneda>
+        <pagos>
+            <pago>
+                <formaPago>01</formaPago>
+                <total>2.85</total>
+                <plazo>0</plazo>
+                <unidadTiempo>dias</unidadTiempo>
+            </pago>
+        </pagos>
+    </infoFactura>
+
+    <detalles>
+        
+    <detalle>
+        <codigoPrincipal>001</codigoPrincipal>
+        <descripcion>Aceite la favorita 15ml</descripcion>
+        <cantidad>1.00</cantidad>
+        <precioUnitario>1.00</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>1.00</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>2</codigoPorcentaje>
+                <tarifa>14.92</tarifa>
+                <baseImponible>1.00</baseImponible>
+                <valor>0.15</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    <detalle>
+        <codigoPrincipal>001</codigoPrincipal>
+        <descripcion>Ajo en pasta ile</descripcion>
+        <cantidad>1.00</cantidad>
+        <precioUnitario>1.85</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>1.85</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>2</codigoPorcentaje>
+                <tarifa>14.92</tarifa>
+                <baseImponible>1.85</baseImponible>
+                <valor>0.28</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    </detalles>
+</factura>

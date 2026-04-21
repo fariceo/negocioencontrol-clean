@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<factura id="comprobante" version="1.1.0">
+    <infoTributaria>
+        <ambiente>1</ambiente>
+        <tipoEmision>1</tipoEmision>
+        <razonSocial>MI NEGOCIO S.A.</razonSocial>
+        <nombreComercial>Mi Negocio</nombreComercial>
+        <ruc>1799999999001</ruc>
+        <claveAcceso>0104202601179999999900110010010000000022347242514</claveAcceso>
+        <codDoc>01</codDoc>
+        <estab>001</estab>
+        <ptoEmi>001</ptoEmi>
+        <secuencial>000000002</secuencial>
+        <dirMatriz>Quito, Ecuador</dirMatriz>
+    </infoTributaria>
+
+    <infoFactura>
+        <fechaEmision>01/04/2026</fechaEmision>
+        <dirEstablecimiento>Quito, Ecuador</dirEstablecimiento>
+        <obligadoContabilidad>NO</obligadoContabilidad>
+        <tipoIdentificacionComprador>05</tipoIdentificacionComprador>
+        <razonSocialComprador>catalina</razonSocialComprador>
+        <identificacionComprador>1720753894</identificacionComprador>
+        <totalSinImpuestos>6.77</totalSinImpuestos>
+        <totalDescuento>0.00</totalDescuento>
+        <totalConImpuestos>
+            
+    <totalImpuesto>
+        <codigo>2</codigo>
+        <codigoPorcentaje>4</codigoPorcentaje>
+        <baseImponible>6.77</baseImponible>
+        <valor>1.01</valor>
+    </totalImpuesto>
+        </totalConImpuestos>
+        <propina>0.00</propina>
+        <importeTotal>7.78</importeTotal>
+        <moneda>DOLAR</moneda>
+        <pagos>
+            <pago>
+                <formaPago>01</formaPago>
+                <total>7.78</total>
+                <plazo>0</plazo>
+                <unidadTiempo>dias</unidadTiempo>
+            </pago>
+        </pagos>
+    </infoFactura>
+
+    <detalles>
+        
+    <detalle>
+        <codigoPrincipal>001</codigoPrincipal>
+        <descripcion>Atun real 240g</descripcion>
+        <cantidad>1.00</cantidad>
+        <precioUnitario>3.30</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>3.30</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>4</codigoPorcentaje>
+                <tarifa>15.00</tarifa>
+                <baseImponible>3.30</baseImponible>
+                <valor>0.50</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    <detalle>
+        <codigoPrincipal>002</codigoPrincipal>
+        <descripcion>Azucar san carlos 2kg</descripcion>
+        <cantidad>2.00</cantidad>
+        <precioUnitario>2.24</precioUnitario>
+        <descuento>0.00</descuento>
+        <precioTotalSinImpuesto>4.48</precioTotalSinImpuesto>
+        <impuestos>
+            <impuesto>
+                <codigo>2</codigo>
+                <codigoPorcentaje>4</codigoPorcentaje>
+                <tarifa>15.00</tarifa>
+                <baseImponible>4.48</baseImponible>
+                <valor>0.67</valor>
+            </impuesto>
+        </impuestos>
+    </detalle>
+    </detalles>
+</factura>
