@@ -12,6 +12,8 @@ $db = new Conexion();
 $conexion = $db->negocio($_SESSION['nombre_bd_negocio']);
 
 $buscar = trim($_GET['buscar'] ?? '');
+$estadoFiltro = $_GET['estado'] ?? '';
+
 
 $sql = "
     SELECT 
@@ -38,14 +40,25 @@ $sql = "
     LEFT JOIN ventas v ON f.id_venta = v.id
 ";
 
+$condiciones = [];
+
 if ($buscar !== '') {
     $buscarEsc = $conexion->real_escape_string($buscar);
-    $sql .= " WHERE 
+    $condiciones[] = "(
         f.codigo_compra LIKE '%{$buscarEsc}%'
         OR f.cliente_nombre LIKE '%{$buscarEsc}%'
         OR f.cliente_identificacion LIKE '%{$buscarEsc}%'
         OR f.estado_sri LIKE '%{$buscarEsc}%'
-    ";
+    )";
+}
+
+if ($estadoFiltro !== '') {
+    $estadoEsc = $conexion->real_escape_string($estadoFiltro);
+    $condiciones[] = "f.estado_sri = '{$estadoEsc}'";
+}
+
+if (!empty($condiciones)) {
+    $sql .= " WHERE " . implode(" AND ", $condiciones);
 }
 
 $sql .= " ORDER BY f.id_factura DESC";
@@ -343,6 +356,37 @@ tr:hover{ background:#fafafa; }
     }
 }
 
+
+/*filtros*/
+.filtros{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    margin-bottom:20px;
+    justify-content:center;
+}
+
+.filtro{
+    padding:8px 14px;
+    border-radius:999px;
+    background:#e9ecef;
+    text-decoration:none;
+    font-size:13px;
+    font-weight:bold;
+    color:#333;
+    transition:0.2s;
+}
+
+.filtro:hover{
+    background:#007bff;
+    color:#fff;
+}
+
+.filtro.activo{
+    background:#007bff;
+    color:#fff;
+}
+
 </style>
 </head>
 <body>
@@ -353,6 +397,21 @@ tr:hover{ background:#fafafa; }
     <input type="text" name="buscar" placeholder="Buscar por cliente, cédula, estado o código..." value="<?= htmlspecialchars($buscar) ?>">
     <button type="submit"><i class="fas fa-search"></i> Buscar</button>
 </form>
+<div class="filtros">
+    <a href="?estado=" class="filtro <?= $estadoFiltro=='' ? 'activo' : '' ?>">Todos</a>
+
+    <a href="?estado=pendiente" class="filtro <?= $estadoFiltro=='pendiente' ? 'activo' : '' ?>">Pendientes</a>
+
+    <a href="?estado=xml_generado" class="filtro <?= $estadoFiltro=='xml_generado' ? 'activo' : '' ?>">XML</a>
+
+    <a href="?estado=firmado" class="filtro <?= $estadoFiltro=='firmado' ? 'activo' : '' ?>">Firmados</a>
+
+    <a href="?estado=recibido" class="filtro <?= $estadoFiltro=='recibido' ? 'activo' : '' ?>">Recibidos</a>
+
+    <a href="?estado=autorizado" class="filtro <?= $estadoFiltro=='autorizado' ? 'activo' : '' ?>">Autorizados</a>
+
+    <a href="?estado=rechazado" class="filtro <?= $estadoFiltro=='rechazado' ? 'activo' : '' ?>">Rechazados</a>
+</div>
 
 <!-- TABLA DESKTOP -->
 <div class="tabla-wrap">
@@ -513,21 +572,24 @@ $resCards = $conexion->query($sql);
 
             <div class="total">$<?= number_format((float)$row['total'], 2) ?></div>
 
-            <div class="mini-grid">
-                <div class="mini-box">
-                    <strong>Subtotal IVA</strong>
-                    $<?= number_format((float)$row['subtotal_iva'], 2) ?>
-                </div>
-                <div class="mini-box">
-                    <strong>IVA
-                <?php if($estado === 'pendiente'): ?>
-                    <button class="btn btn-xml" onclick="generarXML(<?= (int)$row['id_factura'] ?>)">
-                        <i class="fas fa-file-code"></i> Generar XML
-                    </button>
-                <?php else: ?></strong>
-                    $<?= number_format((float)$row['iva_total'], 2) ?>
-                </div>
-            </div>
+           <div class="mini-grid">
+    <div class="mini-box">
+        <strong>Subtotal IVA</strong>
+        $<?= number_format((float)$row['subtotal_iva'], 2) ?>
+    </div>
+
+    <div class="mini-box">
+        <strong>IVA</strong>
+        $<?= number_format((float)$row['iva_total'], 2) ?>
+    </div>
+</div>
+
+<?php if($estado === 'pendiente'): ?>
+    <button class="btn btn-xml" onclick="generarXML(<?= (int)$row['id_factura'] ?>)">
+        <i class="fas fa-file-code"></i> Generar XML
+    </button>
+<?php else: ?>
+
 
             <?php if(!empty(trim($productosTexto))): ?>
                 <div class="productos-box"><?= htmlspecialchars(trim($productosTexto)) ?></div>
