@@ -22,7 +22,7 @@ if (empty($correo) || empty($password)) {
 
 $sql = "SELECT 
             u.id_usuario,
-            u.contraseña,
+            u.password,
             n.nombre_negocio,
             n.nombre_bd
         FROM usuarios_central u
@@ -52,7 +52,7 @@ if ($result->num_rows > 0) {
 
     $usuario = $result->fetch_assoc();
 
-   if (password_verify($password, $usuario['contraseña'])) {
+   if (password_verify($password, $usuario['password'])) {
 
         echo json_encode([
             "success" => true,

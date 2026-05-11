@@ -1,123 +1,82 @@
 <?php
-header("Content-Type: application/json; charset=UTF-8");
-file_put_contents("debug_post.txt", json_encode($_POST));
+include $_SERVER['DOCUMENT_ROOT'].'/negocioencontrol/core/conexion.php';
 
-require_once "../core/conexion.php";
+header('Content-Type: application/json; charset=utf-8');
 
-// recibir datos
-$id_producto = $_POST['id_producto'] ?? '';
-$negocio     = $_POST['negocio'] ?? '';
-$usuario     = $_POST['usuario'] ?? ''; // ahora obligatorio: correo del login
-$cantidad    = isset($_POST['cantidad']) ? (int)$_POST['cantidad'] : 1;
-$estado      = 'activo';
-$fecha       = date("Y-m-d H:i:s");
+error_reporting(E_ALL);
+ini_set('display_errors', 1);
 
-// validar
-if (empty($id_producto) || empty($negocio) || empty($usuario)) {
-    echo json_encode([
-        "success" => false,
-        "msg" => "Faltan parámetros"
-    ]);
+$nombre_bd = $_POST['nombre_bd'] ?? null;
+
+if (!$nombre_bd) {
+    echo json_encode(["ok"=>false,"msg"=>"Falta nombre_bd"]);
     exit;
 }
 
-// conexión
-$conexionObj = new Conexion();
-$conexion = $conexionObj->negocio($negocio);
+$id_producto = $_POST['id_producto'] ?? null;
+$cantidad    = (int)($_POST['cantidad'] ?? 1);
+$usuario     = $_POST['usuario'] ?? 'default_user';
+
+if (!$id_producto || $cantidad < 1) {
+    echo json_encode(["ok"=>false,"msg"=>"Datos inválidos"]);
+    exit;
+}
+
+$db = new Conexion();
+$conexion = $db->negocio($nombre_bd);
 
 if (!$conexion) {
-    echo json_encode([
-        "success" => false,
-        "msg" => "Error de conexión"
-    ]);
+    echo json_encode(["ok"=>false,"msg"=>"Error conexión BD"]);
     exit;
 }
 
-// verificar si producto ya existe para este usuario
-$stmt = $conexion->prepare("
+$negocio = $conexion->real_escape_string($nombre_bd);
+$usuario = $conexion->real_escape_string($usuario);
+$id_producto = $conexion->real_escape_string($id_producto);
+
+/* =========================
+   VERIFICAR PRODUCTO ACTIVO
+========================= */
+$check = $conexion->query("
     SELECT id, cantidad 
     FROM carrito 
-    WHERE id_producto = ? 
-    AND usuario = ? 
-    AND estado = 'activo'
+    WHERE negocio='$negocio'
+    AND usuario='$usuario'
+    AND id_producto='$id_producto'
+    AND estado='activo'
 ");
 
-if (!$stmt) {
+if ($check && $check->num_rows > 0) {
+
+    $row = $check->fetch_assoc();
+    $nueva = $row['cantidad'] + $cantidad;
+
+    $ok = $conexion->query("
+        UPDATE carrito 
+        SET cantidad=$nueva 
+        WHERE id=".$row['id']
+    );
+
+} else {
+
+    $ok = $conexion->query("
+        INSERT INTO carrito
+        (negocio, usuario, id_producto, cantidad, estado, fecha)
+        VALUES
+        ('$negocio','$usuario','$id_producto','$cantidad','activo',NOW())
+    ");
+}
+
+if (!$ok) {
     echo json_encode([
-        "success" => false,
-        "msg" => $conexion->error
+        "ok"=>false,
+        "msg"=>"SQL ERROR: ".$conexion->error
     ]);
     exit;
 }
 
-$stmt->bind_param("ss", $id_producto, $usuario);
-$stmt->execute();
-$result = $stmt->get_result();
-
-if ($result->num_rows > 0) {
-    // actualizar cantidad
-    $row = $result->fetch_assoc();
-    $nuevaCantidad = $row['cantidad'] + $cantidad;
-
-    $update = $conexion->prepare("
-        UPDATE carrito
-        SET cantidad = ?
-        WHERE id = ?
-    ");
-
-    $update->bind_param("ii", $nuevaCantidad, $row['id']);
-
-    if ($update->execute()) {
-        echo json_encode([
-            "success" => true,
-            "msg" => "Cantidad actualizada",
-            "usuario" => $usuario
-        ]);
-    } else {
-        echo json_encode([
-            "success" => false,
-            "msg" => $update->error
-        ]);
-    }
-} else {
-    // insertar producto
-    $insert = $conexion->prepare("
-        INSERT INTO carrito
-        (negocio, usuario, id_producto, cantidad, estado, fecha)
-        VALUES (?, ?, ?, ?, ?, ?)
-    ");
-
-    if (!$insert) {
-        echo json_encode([
-            "success" => false,
-            "msg" => $conexion->error
-        ]);
-        exit;
-    }
-
-    $insert->bind_param(
-        "sssiss",
-        $negocio,
-        $usuario,
-        $id_producto,
-        $cantidad,
-        $estado,
-        $fecha
-    );
-
-    if ($insert->execute()) {
-        echo json_encode([
-            "success" => true,
-            "msg" => "Producto agregado al carrito",
-            "usuario" => $usuario
-        ]);
-    } else {
-        echo json_encode([
-            "success" => false,
-            "msg" => $insert->error
-        ]);
-    }
-}
-
-$conexion->close();
+echo json_encode([
+    "ok"=>true,
+    "msg"=>"Agregado al carrito"
+]);
 ?>
