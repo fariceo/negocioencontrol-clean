@@ -1,240 +1,332 @@
 
 <?php
-//error_reporting(E_ALL);
-//ini_set('display_errors', 1);
-session_start();
-include $_SERVER['DOCUMENT_ROOT'].'/negocioencontrol/core/conexion.php';
-
 $mensaje = "";
-file_put_contents('/var/www/elpollovolantuso/negocioencontrol/log.txt', "Ejecutando registro de negocio...\n", FILE_APPEND);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    // --- Conexión a la BD central ---
-    $host = "localhost";
-    $db = "control_clientes";
-    $user = "root";
-    $pass = "clave";
+    $conexion = null;
+    $nombre_bd = null;
+    $dbCreada = false;
+    $id_negocio = null;
+    $id_usuario = null;
 
-    $conexion = new mysqli($host, $user, $pass, $db);
-    if ($conexion->connect_error) {
-        die("Error de conexión: " . $conexion->connect_error);
-    }
+    try {
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
-    // --- Datos del formulario ---
-    $nombre_negocio = trim($_POST['nombre_negocio'] ?? '');
-    $correo_admin = trim($_POST['correo_admin'] ?? '');
-    $contraseña_admin = $_POST['contraseña_admin'] ?? '';
+        require_once __DIR__ . '/../core/conexion.php';
 
-    if ($nombre_negocio && $correo_admin && $contraseña_admin) {
+        $objConexion = new Conexion();
+        $conexion = $objConexion->central();
 
-        // --- Generar nombre seguro para la BD ---
-        $nombre_bd = strtolower(preg_replace('/[^a-z0-9_]/', '_', str_replace(' ', '_', $nombre_negocio)));
+        // Datos del formulario
+        $nombre_negocio = trim($_POST['nombre_negocio'] ?? '');
+        $correo_admin = trim($_POST['correo_admin'] ?? '');
+        $contraseña_admin = $_POST['contraseña_admin'] ?? '';
 
-        // --- Verificar si el negocio ya existe ---
-        $stmt = $conexion->prepare("SELECT id_negocio, nombre_bd FROM negocios WHERE nombre_negocio = ?");
+        if ($nombre_negocio === '' || $correo_admin === '' || $contraseña_admin === '') {
+            throw new Exception("Por favor completa todos los campos.");
+        }
+
+        if (mb_strlen($nombre_negocio, 'UTF-8') > 100) {
+            throw new Exception("El nombre del negocio no puede superar 100 caracteres.");
+        }
+
+        if (!filter_var($correo_admin, FILTER_VALIDATE_EMAIL) || strlen($correo_admin) > 100) {
+            throw new Exception("El correo electrónico no es válido.");
+        }
+
+        // Evitar duplicados de negocio
+        $stmt = $conexion->prepare(
+            "SELECT id_negocio FROM negocios WHERE nombre_negocio = ? LIMIT 1"
+        );
         $stmt->bind_param("s", $nombre_negocio);
         $stmt->execute();
-        $result = $stmt->get_result();
 
-        if ($result->num_rows === 0) {
-            // Registrar nuevo negocio
-            $stmtInsert = $conexion->prepare("INSERT INTO negocios (nombre_negocio, nombre_bd, plan, estado, creado_en)
-                                             VALUES (?, ?, 'Básico', 'activo', NOW())");
-            $stmtInsert->bind_param("ss", $nombre_negocio, $nombre_bd);
-            $stmtInsert->execute();
-            $id_negocio = $stmtInsert->insert_id;
-        } else {
-            $row = $result->fetch_assoc();
-            $id_negocio = $row['id_negocio'];
-            $nombre_bd = $row['nombre_bd'];
+        if ($stmt->get_result()->num_rows > 0) {
+            throw new Exception("Ya existe un negocio con ese nombre.");
+        }
+        $stmt->close();
+
+        // Evitar duplicados de correo
+        $stmt = $conexion->prepare(
+            "SELECT id_usuario FROM usuarios_central WHERE correo = ? LIMIT 1"
+        );
+        $stmt->bind_param("s", $correo_admin);
+        $stmt->execute();
+
+        if ($stmt->get_result()->num_rows > 0) {
+            throw new Exception("Ese correo ya está registrado.");
+        }
+        $stmt->close();
+
+        // Generar nombre seguro para la base de datos
+        $nombre_normalizado = @iconv(
+            'UTF-8',
+            'ASCII//TRANSLIT//IGNORE',
+            $nombre_negocio
+        );
+
+        if ($nombre_normalizado === false) {
+            $nombre_normalizado = $nombre_negocio;
         }
 
-        // --- Crear BD del negocio si no existe ---
-        if ($conexion->query("CREATE DATABASE IF NOT EXISTS `$nombre_bd` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci") === FALSE) {
-            die("Error al crear la base de datos del negocio: " . $conexion->error);
+        $nombre_normalizado = strtolower($nombre_normalizado);
+        $nombre_normalizado = preg_replace('/[^a-z0-9]+/', '_', $nombre_normalizado);
+        $nombre_normalizado = trim($nombre_normalizado, '_');
+
+        if ($nombre_normalizado === '') {
+            $nombre_normalizado = 'nuevo_negocio';
         }
 
-        // --- Conectarse a la BD del negocio ---
-        $conexionNegocio = new mysqli($host, $user, $pass, $nombre_bd);
-        if ($conexionNegocio->connect_error) {
-            die("Error al conectar a la BD del negocio: " . $conexionNegocio->connect_error);
+        $nombre_bd = 'negocio_' . substr($nombre_normalizado, 0, 55);
+
+        // No adoptar ni sobrescribir una BD existente
+        $stmt = $conexion->prepare(
+            "SELECT SCHEMA_NAME
+             FROM information_schema.SCHEMATA
+             WHERE SCHEMA_NAME = ?"
+        );
+        $stmt->bind_param("s", $nombre_bd);
+        $stmt->execute();
+
+        if ($stmt->get_result()->num_rows > 0) {
+            throw new Exception(
+                "Ya existe una base de datos con el nombre generado. "
+                . "Revisa el nombre del negocio antes de continuar."
+            );
+        }
+        $stmt->close();
+
+
+// Obtener automáticamente las tablas de la plantilla maestra
+$tablas = [];
+
+$stmtTablas = $conexion->prepare(
+    "SELECT TABLE_NAME
+     FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = 'negocio_control_maestro'
+     AND TABLE_TYPE = 'BASE TABLE'
+
+     -- Excluir tablas internas de administración de la plataforma
+     AND TABLE_NAME NOT IN (
+         'catalogo_modulos',
+         'versiones_modulos',
+         'modulo_tablas',
+         'negocio_modulos',
+         'migraciones_modulos'
+     )
+
+     ORDER BY TABLE_NAME"
+);
+
+$stmtTablas->execute();
+
+$resultadoTablas = $stmtTablas->get_result();
+
+while ($filaTabla = $resultadoTablas->fetch_assoc()) {
+    $tablas[] = $filaTabla['TABLE_NAME'];
+}
+
+$stmtTablas->close();
+
+// Comprobar que existan tablas para crear el negocio
+if (count($tablas) === 0) {
+    throw new Exception(
+        "No se encontraron tablas de negocio en negocio_control_maestro."
+    );
+}
+
+
+        // Consultar catálogo oficial de módulos
+        $resultadoModulos = $conexion->query(
+            "SELECT id_modulo, codigo, nombre, icono, ruta, orden
+             FROM negocio_control_maestro.catalogo_modulos
+             WHERE disponible = 1
+             ORDER BY orden, id_modulo"
+        );
+
+        $modulos = [];
+
+        while ($modulo = $resultadoModulos->fetch_assoc()) {
+            $modulos[] = $modulo;
         }
 
-        // --- Crear tablas base del negocio ---
-        $tablas = [
-            "usuarios" => "CREATE TABLE IF NOT EXISTS usuarios (
-                id_usuario INT AUTO_INCREMENT PRIMARY KEY,
-                nombre VARCHAR(100) NOT NULL,
-                correo VARCHAR(100) UNIQUE NOT NULL,
-                password VARCHAR(255) NOT NULL,
-                rol ENUM('admin','empleado','cajero') DEFAULT 'empleado',
-                creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB",
-
-            "ajustes" => "CREATE TABLE IF NOT EXISTS ajustes (
-                id_ajuste INT AUTO_INCREMENT PRIMARY KEY,
-                nombre_negocio VARCHAR(100) NOT NULL,
-                logo VARCHAR(255),
-                telefono VARCHAR(50),
-                direccion VARCHAR(255),
-                correo VARCHAR(100)
-            ) ENGINE=InnoDB",
-
-            "ajustes_menu" => "CREATE TABLE IF NOT EXISTS ajustes_menu (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                modulo VARCHAR(100) NOT NULL,
-                etiqueta VARCHAR(255),
-                icono VARCHAR(50),
-                ruta VARCHAR(255),
-                habilitado TINYINT(1) DEFAULT 1,
-                orden INT(0) DEFAULT 0
-            ) ENGINE=InnoDB",
-
-            "productos" => "CREATE TABLE IF NOT EXISTS productos (
-    id_producto INT AUTO_INCREMENT PRIMARY KEY,
-    codigo_barra VARCHAR(50) UNIQUE,
-    producto VARCHAR(100) NOT NULL,
-    precio DECIMAL(10,2) NOT NULL,
-    categoria VARCHAR(50),
-    stock_inicial INT DEFAULT 0,
-    imagen VARCHAR(255) DEFAULT '/negocioencontrol/negocios/modulos/assets/default.png',
-    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB",
-
-          "bodega" => "CREATE TABLE IF NOT EXISTS bodega (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    negocio VARCHAR(100) NOT NULL,
-    id_producto INT NOT NULL,
-    descripcion TEXT,
-    cantidad DECIMAL(10,2) DEFAULT 0,
-    precio DECIMAL(10,2) DEFAULT 0,
-    categoria VARCHAR(50),
-    stock_inicial INT DEFAULT 0,
-    fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY (negocio, id_producto),
-    FOREIGN KEY (id_producto) REFERENCES productos(id_producto)
-) ENGINE=InnoDB
-",
-
-            "ventas" => "CREATE TABLE IF NOT EXISTS ventas (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    negocio VARCHAR(100) NOT NULL,
-    vendedor VARCHAR(100) NOT NULL,
-    cliente VARCHAR(100),
-    productos JSON NOT NULL,
-    total DECIMAL(10,2) NOT NULL,
-    metodo_pago VARCHAR(50) NOT NULL,
-    fecha_hora TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-
-
-	
-
-            "clientes" => "CREATE TABLE IF NOT EXISTS clientes (
-                id_cliente INT AUTO_INCREMENT PRIMARY KEY,
-                nombre VARCHAR(100) NOT NULL,
-                telefono VARCHAR(50),
-                correo VARCHAR(100)
-            ) ENGINE=InnoDB",
-
-            // --- Nuevas tablas ---
-           "carrito" => "CREATE TABLE IF NOT EXISTS carrito (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    negocio VARCHAR(100) NOT NULL,
-    usuario VARCHAR(100) NOT NULL,
-    id_producto INT NOT NULL,
-    cantidad INT DEFAULT 1,
-    estado ENUM('pendiente','procesado') DEFAULT 'pendiente',,
-    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (id_producto) REFERENCES productos(id_producto)
-) ENGINE=InnoDB",
-
-            "gastos" => "CREATE TABLE IF NOT EXISTS gastos (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                negocio VARCHAR(100) NOT NULL,
-                usuario VARCHAR(100) NOT NULL,
-                tipo VARCHAR(50),
-                descripcion TEXT,
-                cantidad INT DEFAULT 1,
-                precio DECIMAL(10,2) DEFAULT 0,
-                total DECIMAL(10,2) GENERATED ALWAYS AS (cantidad*precio) STORED,
-                fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB"
-        ];
-
-        foreach ($tablas as $nombre => $sql) {
-            $conexionNegocio->query($sql);
+        if (count($modulos) === 0) {
+            throw new Exception("No hay módulos disponibles en el catálogo maestro.");
         }
 
-        // --- Crear usuario administrador ---
+        // Registrar negocio y usuario central
+        $conexion->begin_transaction();
+
+        $stmt = $conexion->prepare(
+            "INSERT INTO negocios
+             (nombre_negocio, nombre_bd, plan, estado)
+             VALUES (?, ?, 'Básico', 'activo')"
+        );
+
+        $stmt->bind_param("ss", $nombre_negocio, $nombre_bd);
+        $stmt->execute();
+
+        $id_negocio = $conexion->insert_id;
+        $stmt->close();
+
+        // Registrar administrador central
         $hash_pass = password_hash($contraseña_admin, PASSWORD_BCRYPT);
 
-        $checkAdminCentral = $conexion->prepare("SELECT id_usuario FROM usuarios_central WHERE correo = ?");
-        $checkAdminCentral->bind_param("s", $correo_admin);
-        $checkAdminCentral->execute();
-        $resCentral = $checkAdminCentral->get_result();
-
-        if ($resCentral->num_rows === 0) {
-            $stmtCentral = $conexion->prepare("INSERT INTO usuarios_central (correo, password, id_negocio, rol, estado, creado_en)
-                                               VALUES (?, ?, ?, 'admin', 'activo', NOW())");
-            $stmtCentral->bind_param("ssi", $correo_admin, $hash_pass, $id_negocio);
-            $stmtCentral->execute();
+        if ($hash_pass === false) {
+            throw new Exception("No se pudo proteger la contraseña.");
         }
 
-        // En BD del negocio
-        $nombre_admin = explode('@', $correo_admin)[0];
-        $checkAdminNegocio = $conexionNegocio->prepare("SELECT id_usuario FROM usuarios WHERE correo = ?");
-        $checkAdminNegocio->bind_param("s", $correo_admin);
-        $checkAdminNegocio->execute();
-        $resNegocio = $checkAdminNegocio->get_result();
+        $stmt = $conexion->prepare(
+            "INSERT INTO usuarios_central
+             (correo, password, id_negocio, rol, estado)
+             VALUES (?, ?, ?, 'admin', 'activo')"
+        );
 
-        if ($resNegocio->num_rows === 0) {
-            $stmtNegocio = $conexionNegocio->prepare("INSERT INTO usuarios (nombre, correo, password, rol)
-                                                      VALUES (?, ?, ?, 'admin')");
-            $stmtNegocio->bind_param("sss", $nombre_admin, $correo_admin, $hash_pass);
-            $stmtNegocio->execute();
+        $stmt->bind_param("ssi", $correo_admin, $hash_pass, $id_negocio);
+        $stmt->execute();
+
+        $id_usuario = $conexion->insert_id;
+        $stmt->close();
+
+        // Crear base de datos independiente
+        $conexion->query(
+            "CREATE DATABASE `$nombre_bd`
+             CHARACTER SET utf8mb4
+             COLLATE utf8mb4_unicode_ci"
+        );
+
+        $dbCreada = true;
+
+        // Copiar automáticamente las estructuras vacías
+foreach ($tablas as $tabla) {
+
+    // Escapar identificadores SQL
+    $tablaSQL = str_replace('`', '``', $tabla);
+
+    $conexion->query(
+        "CREATE TABLE `$nombre_bd`.`$tablaSQL`
+         LIKE `negocio_control_maestro`.`$tablaSQL`"
+    );
+}
+
+        // Preparar inserción del menú del negocio
+        $stmtMenu = $conexion->prepare(
+            "INSERT INTO `$nombre_bd`.ajustes_menu
+             (modulo, etiqueta, icono, ruta, habilitado, orden)
+             VALUES (?, ?, ?, ?, 1, ?)"
+        );
+
+        // Preparar registro de módulos instalados
+        $stmtNegocioModulo = $conexion->prepare(
+            "INSERT INTO negocio_control_maestro.negocio_modulos
+             (id_negocio, id_modulo, id_version_instalada,
+              estado, fecha_instalacion)
+             VALUES (?, ?, NULL, 'instalado', NOW())"
+        );
+
+        foreach ($modulos as $modulo) {
+
+            $codigo = $modulo['codigo'];
+            $nombre = $modulo['nombre'];
+            $icono = $modulo['icono'];
+            $ruta = $modulo['ruta'];
+            $orden = (int)$modulo['orden'];
+            $id_modulo = (int)$modulo['id_modulo'];
+
+            // Agregar módulo al menú de este negocio
+            $stmtMenu->bind_param(
+                "ssssi",
+                $codigo,
+                $nombre,
+                $icono,
+                $ruta,
+                $orden
+            );
+
+            $stmtMenu->execute();
+
+            // Registrar módulo instalado
+            // La versión queda NULL hasta publicar versiones iniciales
+            $stmtNegocioModulo->bind_param(
+                "ii",
+                $id_negocio,
+                $id_modulo
+            );
+
+            $stmtNegocioModulo->execute();
         }
 
-        // --- Copiar productos base ---
-        $conexionNegocio->query("INSERT IGNORE INTO productos (codigo_barra, producto, precio, categoria, stock_inicial, imagen)
-SELECT codigo_barra, producto, precio, categoria, stock_inicial, imagen
-FROM negocioencontrol.productos
-");
+        $stmtMenu->close();
+        $stmtNegocioModulo->close();
 
-        // --- Insertar módulos iniciales ---
-        $modulos_iniciales = [
-            ['productos', 'Productos', 'fas fa-store', 'productos.php', 1, 1],
-            ['ventas', 'Ventas', 'fas fa-cash-register', 'ventas.php', 1, 2],
-            ['bodega', 'Bodega', 'fas fa-warehouse', 'inventario_bodega.php', 1, 3],
-            ['gastos', 'Gastos', 'fas fa-receipt', 'gastos.php', 1, 4],
-        ];
+        // Confirmar operación
+        $conexion->commit();
 
-        foreach ($modulos_iniciales as $mod) {
-            $sql = "INSERT IGNORE INTO ajustes_menu (modulo, etiqueta, icono, ruta, habilitado, orden)
-                    VALUES ('{$mod[0]}', '{$mod[1]}', '{$mod[2]}', '{$mod[3]}', {$mod[4]}, {$mod[5]})";
-            $conexionNegocio->query($sql);
+        $mensaje = "Negocio registrado correctamente. "
+                 . "Se creó su base de datos desde la plantilla maestra "
+                 . "y se instalaron los módulos disponibles.";
+
+    } catch (Throwable $e) {
+
+        // Registrar el error técnico en el log del servidor
+        error_log("Error registro_negocio.php: " . $e->getMessage());
+
+        // Eliminar la base nueva si llegó a crearse
+        if ($conexion instanceof mysqli) {
+
+            if ($dbCreada && $nombre_bd !== null) {
+                try {
+                    $conexion->query("DROP DATABASE IF EXISTS `$nombre_bd`");
+                } catch (Throwable $errorLimpieza) {
+                    error_log("Error eliminando BD de registro fallido: " . $errorLimpieza->getMessage());
+                }
+            }
+
+            // Eliminar solamente los registros creados en este intento
+            if ($id_negocio !== null) {
+                try {
+                    $conexion->begin_transaction();
+
+                    if ($id_usuario !== null) {
+                        $stmt = $conexion->prepare(
+                            "DELETE FROM usuarios_central WHERE id_usuario = ?"
+                        );
+                        $stmt->bind_param("i", $id_usuario);
+                        $stmt->execute();
+                        $stmt->close();
+                    }
+
+                    $stmt = $conexion->prepare(
+                        "DELETE FROM negocios WHERE id_negocio = ?"
+                    );
+                    $stmt->bind_param("i", $id_negocio);
+                    $stmt->execute();
+                    $stmt->close();
+
+                    $conexion->commit();
+
+                } catch (Throwable $errorLimpieza) {
+                    try {
+                        $conexion->rollback();
+                    } catch (Throwable $ignorado) {
+                    }
+
+                    error_log("Error limpiando registros centrales: " . $errorLimpieza->getMessage());
+                }
+            } else {
+                try {
+                    $conexion->rollback();
+                } catch (Throwable $ignorado) {
+                }
+            }
         }
 
-        $conexionNegocio->close();
+        $mensaje = $e->getMessage();
+    }
+
+    if ($conexion instanceof mysqli) {
         $conexion->close();
-
-        
- // --- Iniciar sesión automáticamente ---
-        $_SESSION['nombre_bd_negocio'] = $nombre_bd;
-        $mensaje = "✅ Negocio '$nombre_negocio' registrado correctamente con todas las tablas necesarias.";
-
-
-        $_SESSION['usuario'] = $correo_admin;
-        $_SESSION['rol'] = 'admin';
-        $_SESSION['id_negocio'] = $id_negocio;
-
-// --- Redirigir al panel ---
-header("Location: ../negocios/index.php");
-        exit;
-
-    } else {
-        $mensaje = "❌ Por favor completa todos los campos.";
     }
 }
 ?>
@@ -243,47 +335,66 @@ header("Location: ../negocios/index.php");
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-
-	<meta charset="UTF-8" name="viewport" content="width=device-width">
     <title>Registro de Negocio y Usuario</title>
     <style>
         body { font-family: Arial; margin: 50px; }
-        form { max-width: 420px; margin: auto; padding: 20px; border: 1px solid #ccc; border-radius: 10px; }
-        input, button { width: 100%; padding: 10px; margin: 8px 0; border-radius: 5px; border: 1px solid #aaa; }
-        button { background-color: #28a745; color: #fff; border: none; cursor: pointer; }
-        button:hover { background-color: #218838; }
-        .mensaje { text-align: center; margin-bottom: 20px; font-weight: bold; }
+        form { max-width: 400px; margin: auto; }
+        input, button { width: 100%; padding: 10px; margin: 5px 0; box-sizing: border-box; }
+        .mensaje { text-align: center; color: green; margin-bottom: 20px; }
+        .error { color: red; }
     </style>
 </head>
 <body>
-<button onclick="window.history.back()" class="btn-atras">← Atrás</button>
 
-<style>
-.btn-atras {
-  background-color: #f44336;
-  color: white;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  font-size: 16px;
-  cursor: pointer;
-  transition: background 0.3s;
-}
-.btn-atras:hover {
-  background-color: #d32f2f;
-}
-</style>
+<div class="mensaje">
+    <?php echo htmlspecialchars($mensaje, ENT_QUOTES, 'UTF-8'); ?>
+</div>
 
-<div class="mensaje"><?php echo $mensaje; ?></div>
+<form id="registroForm" method="POST">
+    <h2>Registrar Negocio</h2>
 
-<form method="POST">
-    <h2 style="text-align:center;">Registrar Negocio</h2>
-    <input type="text" name="nombre_negocio" placeholder="Nombre del negocio" required>
-    <h3>Datos del Administrador</h3>
-    <input type="email" name="correo_admin" placeholder="Correo electronico del administrador" required>
-    <input type="password" name="contraseña_admin" placeholder="Contraseña" required>
-    <button type="submit">Registrar Negocio</button>
+    <input
+        type="text"
+        name="nombre_negocio"
+        placeholder="Nombre del negocio"
+        maxlength="100"
+        required
+    >
+
+    <h2>Registrar Usuario Admin</h2>
+
+    <input
+        type="email"
+        name="correo_admin"
+        placeholder="Correo del admin"
+        maxlength="100"
+        required
+    >
+
+    <input
+        type="password"
+        name="contraseña_admin"
+        placeholder="Contraseña"
+        required
+    >
+
+    <button type="submit">Registrar</button>
 </form>
+
+<script>
+document.getElementById('registroForm').addEventListener('submit', function(e) {
+    const form = e.target;
+
+    if (
+        !form.nombre_negocio.value.trim() ||
+        !form.correo_admin.value.trim() ||
+        !form.contraseña_admin.value
+    ) {
+        alert("Completa todos los campos.");
+        e.preventDefault();
+    }
+});
+</script>
 
 </body>
 </html>

@@ -1,91 +1,425 @@
+
 <?php
 session_start();
-include $_SERVER['DOCUMENT_ROOT'].'/negocioencontrol/core/conexion.php';
+
+require_once $_SERVER['DOCUMENT_ROOT'] . '/negocioencontrol/core/conexion.php';
 
 if (!isset($_SESSION['nombre_bd_negocio'])) {
-    die("<p style='color:red;text-align:center;'>⚠ Sesión no válida</p>");
+    die("<p style='color:red;text-align:center;'>Sesión no válida</p>");
 }
 
 $negocio = $_SESSION['nombre_bd_negocio'];
-$conexion = new mysqli("localhost", "root", "clave", $negocio);
 
-// --- Lista de módulos disponibles ---
-$modulos_disponibles = [
-    ['modulo' => 'reporte_ventas', 'etiqueta' => 'Reporte de Ventas', 'icono' => 'fas fa-chart-line'],
-    ['modulo' => 'compras', 'etiqueta' => 'Reporte de Gastos', 'icono' => 'fas fa-receipt'],
-    ['modulo' => 'reporte_clientes', 'etiqueta' => 'Reporte de Clientes', 'icono' => 'fas fa-users'],
-    ['modulo' => 'cobros', 'etiqueta' => 'Fiados / Créditos', 'icono' => 'fas fa-hand-holding-usd']
-];
+if (!preg_match('/^[a-zA-Z0-9_]+$/', $negocio)) {
+    die("Nombre de base de datos no válido.");
+}
 
-// --- Peticiones AJAX --- 
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+
+try {
+    // Conexión central
+    $objConexion = new Conexion();
+    $conexionCentral = $objConexion->central();
+
+    // Conexión del negocio actual
+    $objConexionNegocio = new Conexion();
+    $conexion = $objConexionNegocio->negocio($negocio);
+
+    // Identificar el negocio en la base central
+    $stmt = $conexionCentral->prepare("
+        SELECT id_negocio
+        FROM negocios
+        WHERE nombre_bd = ?
+        LIMIT 1
+    ");
+
+    $stmt->bind_param("s", $negocio);
+    $stmt->execute();
+
+    $filaNegocio = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+
+    if (!$filaNegocio) {
+        throw new Exception("No se encontró el negocio en el registro central.");
+    }
+
+    $id_negocio = (int)$filaNegocio['id_negocio'];
+
+} catch (Throwable $e) {
+    die("Error de conexión: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+}
+
+// --------------------------------------------------
+// FUNCIÓN PARA REGISTRAR EL MÓDULO EN EL CONTROL
+// CENTRAL
+// --------------------------------------------------
+
+function registrarModuloNegocio($conexionCentral, $id_negocio, $id_modulo) {
+
+    $stmt = $conexionCentral->prepare("
+        INSERT INTO negocio_control_maestro.negocio_modulos
+        (id_negocio, id_modulo, id_version_instalada, estado, fecha_instalacion)
+        VALUES (?, ?, NULL, 'instalado', NOW())
+        ON DUPLICATE KEY UPDATE
+            estado = 'instalado',
+            actualizado_en = CURRENT_TIMESTAMP
+    ");
+
+    $stmt->bind_param("ii", $id_negocio, $id_modulo);
+    $stmt->execute();
+    $stmt->close();
+}
+
+// --------------------------------------------------
+// PETICIONES AJAX
+// --------------------------------------------------
+
 if (isset($_POST['accion'])) {
 
-    // AGREGAR
-    if ($_POST['accion'] === "agregar") {
+    try {
 
-        // guardamos la ruta absoluta del módulo en el servidor (no confiar ciegamente en lo enviado por el cliente)
-        //$ruta = "/negocioencontrol/negocios/modulos/" . $_POST['modulo'] . ".php";
-        $ruta = $_POST['modulo'] . ".php";
+        $accion = $_POST['accion'];
+        $modulo = trim($_POST['modulo'] ?? '');
 
+        // ------------------------------------------
+        // AGREGAR MÓDULO
+        // ------------------------------------------
 
-        $sql = "INSERT IGNORE INTO ajustes_menu (modulo, etiqueta, icono, ruta, habilitado, orden)
-                SELECT ?, ?, ?, ?, 1, COALESCE(MAX(orden)+1,1) FROM ajustes_menu";
+        if ($accion === "agregar") {
 
-        $stmt = $conexion->prepare($sql);
-        $stmt->bind_param("ssss", $_POST['modulo'], $_POST['etiqueta'], $_POST['icono'], $ruta);
-        $stmt->execute();
-
-        exit("ok");
-    }
-
-    // QUITAR
-    if ($_POST['accion'] === "quitar") {
-        $stmt = $conexion->prepare("DELETE FROM ajustes_menu WHERE modulo=?");
-        $stmt->bind_param("s", $_POST['modulo']);
-        $stmt->execute();
-        exit("ok");
-    }
-
-    // ORDEN
-    if ($_POST['accion'] === "orden") {
-        // Si el cliente envía orden[] como array, $_POST['orden'] será array
-        if (!empty($_POST['orden']) && is_array($_POST['orden'])) {
-            foreach ($_POST['orden'] as $pos => $mod) {
-                $stmt = $conexion->prepare("UPDATE ajustes_menu SET orden=? WHERE modulo=?");
-                $stmt->bind_param("is", $pos, $mod);
-                $stmt->execute();
+            if ($modulo === '') {
+                throw new Exception("Módulo no válido.");
             }
+
+            // Consultar catálogo oficial
+            $stmt = $conexionCentral->prepare("
+                SELECT id_modulo, codigo, nombre, icono, ruta
+                FROM negocio_control_maestro.catalogo_modulos
+                WHERE codigo = ?
+                AND disponible = 1
+                LIMIT 1
+            ");
+
+            $stmt->bind_param("s", $modulo);
+            $stmt->execute();
+
+            $datosModulo = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if (!$datosModulo) {
+                throw new Exception("El módulo no existe o no está disponible.");
+            }
+
+            // Comprobar si ya existe en el menú
+            $stmt = $conexion->prepare("
+                SELECT id
+                FROM ajustes_menu
+                WHERE modulo = ?
+                LIMIT 1
+            ");
+
+            $stmt->bind_param("s", $modulo);
+            $stmt->execute();
+
+            $existe = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if ($existe) {
+                throw new Exception("El módulo ya está agregado. Puedes habilitarlo si está desactivado.");
+            }
+
+            // Obtener siguiente orden
+            $resultado = $conexion->query("
+                SELECT COALESCE(MAX(orden), 0) + 1 AS siguiente
+                FROM ajustes_menu
+            ");
+
+            $orden = (int)$resultado->fetch_assoc()['siguiente'];
+
+            // Agregar al menú del negocio
+            $stmt = $conexion->prepare("
+                INSERT INTO ajustes_menu
+                (modulo, etiqueta, icono, ruta, habilitado, orden)
+                VALUES (?, ?, ?, ?, 1, ?)
+            ");
+
+            $stmt->bind_param(
+                "ssssi",
+                $datosModulo['codigo'],
+                $datosModulo['nombre'],
+                $datosModulo['icono'],
+                $datosModulo['ruta'],
+                $orden
+            );
+
+            $stmt->execute();
+            $stmt->close();
+
+            // Registrar en negocio_modulos
+            registrarModuloNegocio(
+                $conexionCentral,
+                $id_negocio,
+                (int)$datosModulo['id_modulo']
+            );
+
+            exit("ok");
         }
-        exit("ok");
+
+        // ------------------------------------------
+        // HABILITAR MÓDULO
+        // ------------------------------------------
+
+        if ($accion === "habilitar") {
+
+            if ($modulo === '') {
+                throw new Exception("Módulo no válido.");
+            }
+
+            $stmt = $conexion->prepare("
+                UPDATE ajustes_menu
+                SET habilitado = 1
+                WHERE modulo = ?
+            ");
+
+            $stmt->bind_param("s", $modulo);
+            $stmt->execute();
+
+            if ($stmt->affected_rows === 0) {
+
+                $stmt->close();
+
+                $stmt = $conexion->prepare("
+                    SELECT id
+                    FROM ajustes_menu
+                    WHERE modulo = ?
+                    LIMIT 1
+                ");
+
+                $stmt->bind_param("s", $modulo);
+                $stmt->execute();
+
+                $existe = $stmt->get_result()->num_rows > 0;
+                $stmt->close();
+
+                if (!$existe) {
+                    throw new Exception("El módulo no está agregado.");
+                }
+
+            } else {
+                $stmt->close();
+            }
+
+            // Recuperar ID oficial del módulo
+            $stmt = $conexionCentral->prepare("
+                SELECT id_modulo
+                FROM negocio_control_maestro.catalogo_modulos
+                WHERE codigo = ?
+                AND disponible = 1
+                LIMIT 1
+            ");
+
+            $stmt->bind_param("s", $modulo);
+            $stmt->execute();
+
+            $datos = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if (!$datos) {
+                throw new Exception("No se encontró el módulo en el catálogo maestro.");
+            }
+
+            registrarModuloNegocio(
+                $conexionCentral,
+                $id_negocio,
+                (int)$datos['id_modulo']
+            );
+
+            exit("ok");
+        }
+
+        // ------------------------------------------
+        // DESHABILITAR MÓDULO
+        // ------------------------------------------
+
+        if ($accion === "deshabilitar") {
+
+            if ($modulo === '') {
+                throw new Exception("Módulo no válido.");
+            }
+
+            // No borrar: conservar estructuras y datos
+            $stmt = $conexion->prepare("
+                UPDATE ajustes_menu
+                SET habilitado = 0
+                WHERE modulo = ?
+            ");
+
+            $stmt->bind_param("s", $modulo);
+            $stmt->execute();
+
+            if ($stmt->affected_rows === 0) {
+
+                $stmt->close();
+
+                $stmt = $conexion->prepare("
+                    SELECT id
+                    FROM ajustes_menu
+                    WHERE modulo = ?
+                    LIMIT 1
+                ");
+
+                $stmt->bind_param("s", $modulo);
+                $stmt->execute();
+
+                $existe = $stmt->get_result()->num_rows > 0;
+                $stmt->close();
+
+                if (!$existe) {
+                    throw new Exception("El módulo no está agregado.");
+                }
+
+            } else {
+                $stmt->close();
+            }
+
+            exit("ok");
+        }
+
+        // ------------------------------------------
+        // CAMBIAR ORDEN
+        // ------------------------------------------
+
+        if ($accion === "orden") {
+
+            if (!empty($_POST['orden']) && is_array($_POST['orden'])) {
+
+                $stmt = $conexion->prepare("
+                    UPDATE ajustes_menu
+                    SET orden = ?
+                    WHERE modulo = ?
+                ");
+
+                foreach ($_POST['orden'] as $pos => $mod) {
+
+                    $orden = (int)$pos;
+                    $mod = trim($mod);
+
+                    if ($mod === '') {
+                        continue;
+                    }
+
+                    $stmt->bind_param("is", $orden, $mod);
+                    $stmt->execute();
+                }
+
+                $stmt->close();
+            }
+
+            exit("ok");
+        }
+
+        throw new Exception("Acción no válida.");
+
+    } catch (Throwable $e) {
+
+        error_log("Error modulos_adicionales.php: " . $e->getMessage());
+
+        http_response_code(400);
+        exit("Error: " . $e->getMessage());
     }
 }
 
-// Obtener módulos instalados
-$res = $conexion->query("SELECT modulo FROM ajustes_menu ORDER BY orden ASC");
+// --------------------------------------------------
+// CATÁLOGO DE MÓDULOS DESDE LA BASE MAESTRA
+// --------------------------------------------------
+
+$modulos_disponibles = [];
+
+$resPlantilla = $conexionCentral->query("
+    SELECT id_modulo, codigo, nombre, icono, ruta, orden
+    FROM negocio_control_maestro.catalogo_modulos
+    WHERE disponible = 1
+    ORDER BY orden ASC, nombre ASC
+");
+
+while ($fila = $resPlantilla->fetch_assoc()) {
+    $modulos_disponibles[] = $fila;
+}
+
+// --------------------------------------------------
+// MÓDULOS INSTALADOS EN ESTE NEGOCIO
+// --------------------------------------------------
+
 $modulos_agregados = [];
-while ($row = $res->fetch_assoc()) $modulos_agregados[$row['modulo']] = true;
+
+$res = $conexion->query("
+    SELECT modulo, habilitado
+    FROM ajustes_menu
+    ORDER BY orden ASC
+");
+
+while ($row = $res->fetch_assoc()) {
+    $modulos_agregados[$row['modulo']] = (int)$row['habilitado'];
+}
 ?>
 
 <style>
-/* estilos del módulo */
-#modulos_admin { font-family:Arial;margin:0;padding:0; }
-#modulos_admin h2 { background:#34495e;color:#fff;padding:10px;margin:0;border-radius:6px; }
-#modulos_admin p { margin:5px 0 12px; }
+#modulos_admin {
+    font-family: Arial;
+    margin: 0;
+    padding: 0;
+}
+
+#modulos_admin h2 {
+    background: #34495e;
+    color: #fff;
+    padding: 10px;
+    margin: 0;
+    border-radius: 6px;
+}
+
+#modulos_admin p {
+    margin: 5px 0 12px;
+}
 
 #modulos_admin .modulo {
-    border:1px solid #ccc; padding:12px; margin-bottom:10px;
-    border-radius:8px; display:flex; justify-content:space-between; align-items:center;
-    background:#f9f9f9; cursor:grab;
+    border: 1px solid #ccc;
+    padding: 12px;
+    margin-bottom: 10px;
+    border-radius: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #f9f9f9;
+    cursor: grab;
 }
-#modulos_admin .modulo.dragging { opacity:.5; }
+
+#modulos_admin .modulo.dragging {
+    opacity: .5;
+}
 
 #modulos_admin button {
-    padding:6px 12px; border:none; border-radius:5px; cursor:pointer;
+    padding: 6px 12px;
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
 }
-#modulos_admin button.agregar { background:#28a745;color:#fff; }
-#modulos_admin button.quitar  { background:#dc3545;color:#fff; }
 
-/* notificaciones */
+#modulos_admin button.agregar {
+    background: #28a745;
+    color: #fff;
+}
+
+#modulos_admin button.habilitar {
+    background: #28a745;
+    color: #fff;
+}
+
+#modulos_admin button.deshabilitar {
+    background: #dc3545;
+    color: #fff;
+}
+
 .notify-box {
     position: fixed;
     top: 20px;
@@ -106,31 +440,70 @@ while ($row = $res->fetch_assoc()) $modulos_agregados[$row['modulo']] = true;
     transition: opacity .3s ease, transform .3s ease;
     pointer-events: none;
 }
-.notify-box.error { background: #e74c3c; }
-.notify-box i { font-size: 18px; }
-.show-msg { opacity: 1; transform: translateY(0); pointer-events: auto; }
+
+.notify-box.error {
+    background: #e74c3c;
+}
+
+.show-msg {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
 </style>
 
 <div id="modulos_admin">
+
     <h2>⚙ Gestionar Módulos Avanzado</h2>
-    <p>Arrastra módulos para reordenarlos. Agrega o quita libremente.</p>
+
+    <p>Arrastra módulos para reordenarlos. Agrega, habilita o deshabilita módulos.</p>
 
     <div id="lista_modulos">
-    <?php foreach($modulos_disponibles as $m): ?>
-        <div class="modulo" draggable="true" data-modulo="<?= htmlspecialchars($m['modulo']) ?>">
-            <span><i class="<?= htmlspecialchars($m['icono']) ?>"></i> <?= htmlspecialchars($m['etiqueta']) ?></span>
 
-            <?php if(isset($modulos_agregados[$m['modulo']])): ?>
-                <button class="quitar">Quitar</button>
-            <?php else: ?>
-                <button class="agregar">Agregar</button>
-            <?php endif; ?>
-        </div>
-    <?php endforeach; ?>
+        <?php foreach ($modulos_disponibles as $m): ?>
+
+            <?php
+            $codigo = $m['codigo'];
+            $existe = array_key_exists($codigo, $modulos_agregados);
+            $habilitado = $existe && $modulos_agregados[$codigo] === 1;
+            ?>
+
+            <div
+                class="modulo"
+                draggable="true"
+                data-modulo="<?= htmlspecialchars($codigo, ENT_QUOTES, 'UTF-8') ?>"
+            >
+
+                <span>
+                    <i class="<?= htmlspecialchars($m['icono'] ?? '', ENT_QUOTES, 'UTF-8') ?>"></i>
+                    <?= htmlspecialchars($m['nombre'], ENT_QUOTES, 'UTF-8') ?>
+                </span>
+
+                <?php if (!$existe): ?>
+
+                    <button class="agregar">Agregar</button>
+
+                <?php elseif ($habilitado): ?>
+
+                    <button class="deshabilitar">Deshabilitar</button>
+
+                <?php else: ?>
+
+                    <button class="habilitar">Habilitar</button>
+
+                <?php endif; ?>
+
+            </div>
+
+        <?php endforeach; ?>
+
+        <?php if (empty($modulos_disponibles)): ?>
+            <p>No hay módulos disponibles en el catálogo maestro.</p>
+        <?php endif; ?>
+
     </div>
 </div>
 
-<!-- contenedor de notificaciones -->
 <div id="notificacion" class="notify-box" style="display:none;">
     <i class="fas fa-info-circle"></i>
     <span id="msg-text"></span>
@@ -140,10 +513,15 @@ while ($row = $res->fetch_assoc()) $modulos_agregados[$row['modulo']] = true;
 (function(){
 
 const lista = document.getElementById("lista_modulos");
-const baseUrl = "/negocioencontrol/negocios/modulos/modulos_adicionales.php"; // ruta absoluta al archivo
 
-// función de notificación
-function notificar(msg, tipo="ok", callback=null) {
+const baseUrl = "/negocioencontrol/negocios/modulos/modulos_adicionales.php";
+
+// ----------------------------------------------
+// NOTIFICACIONES
+// ----------------------------------------------
+
+function notificar(msg, tipo = "ok", callback = null) {
+
     const box = document.getElementById("notificacion");
     const msgText = document.getElementById("msg-text");
     const icon = box.querySelector("i");
@@ -151,133 +529,184 @@ function notificar(msg, tipo="ok", callback=null) {
     msgText.textContent = msg;
     box.classList.remove("error");
 
-    if(tipo === "error") {
+    if (tipo === "error") {
         box.classList.add("error");
         icon.className = "fas fa-times-circle";
     } else {
         icon.className = "fas fa-check-circle";
     }
 
-    // mostrar (aseguramos display block)
     box.style.display = "flex";
-    // forzar reflow para animación si ya estaba visible
+
     void box.offsetWidth;
+
     box.classList.add("show-msg");
 
-    // ocultar después de 2.5s y ejecutar callback (recargar)
     setTimeout(() => {
+
         box.classList.remove("show-msg");
-        // ocultar del DOM visual tras transición
-        setTimeout(() => box.style.display = "none", 300);
-        if (callback) setTimeout(callback, 300);
+
+        setTimeout(() => {
+            box.style.display = "none";
+        }, 300);
+
+        if (callback) {
+            setTimeout(callback, 300);
+        }
+
     }, 2500);
 }
 
-// --- AGREGAR / QUITAR ---
-lista.addEventListener("click", e=>{
-    const btn = e.target;
-    if(btn.tagName !== "BUTTON") return;
+// ----------------------------------------------
+// AGREGAR / HABILITAR / DESHABILITAR
+// ----------------------------------------------
+
+lista.addEventListener("click", e => {
+
+    const btn = e.target.closest("button");
+
+    if (!btn) return;
 
     const box = btn.closest(".modulo");
+
+    if (!box) return;
+
     const modulo = box.dataset.modulo;
 
-    // AGREGAR
-    if(btn.classList.contains("agregar")){
-        const icono = box.querySelector("i").className;
-        // tomar solo el texto del span (no del botón)
-        const etiqueta = box.querySelector("span").textContent.trim();
-        const ruta = "/negocioencontrol/negocios/modulos/" + modulo + ".php";
-
-        enviar("agregar", { modulo, etiqueta, icono, ruta });
+    if (btn.classList.contains("agregar")) {
+        enviar("agregar", { modulo });
     }
 
-    // QUITAR
-    if(btn.classList.contains("quitar")){
-        enviar("quitar", { modulo });
+    if (btn.classList.contains("habilitar")) {
+        enviar("habilitar", { modulo });
     }
+
+    if (btn.classList.contains("deshabilitar")) {
+        enviar("deshabilitar", { modulo });
+    }
+
 });
 
-// Enviar acciones al servidor (maneja arrays para 'orden')
-function enviar(accion, data){
+// ----------------------------------------------
+// PETICIONES AJAX
+// ----------------------------------------------
+
+function enviar(accion, data) {
+
     const fd = new FormData();
+
     fd.append("accion", accion);
 
-    for(const k in data) {
+    for (const k in data) {
+
         if (Array.isArray(data[k])) {
-            // si es array lo enviamos como orden[] (esperado por el servidor)
-            data[k].forEach(v => fd.append(k + "[]", v));
+
+            data[k].forEach(v => {
+                fd.append(k + "[]", v);
+            });
+
         } else {
+
             fd.append(k, data[k]);
+
         }
     }
 
-    fetch(baseUrl, { method:"POST", body: fd })
-    .then(r => r.text())
-    .then(resp => {
+    fetch(baseUrl, {
+        method: "POST",
+        body: fd
+    })
 
-        // AGREGAR — mensaje con nombre exacto
-        if(accion === "agregar"){
-            notificar(`Módulo ${data.modulo} agregado`, "ok", () => location.reload());
+    .then(async r => {
+
+        const resp = await r.text();
+
+        if (!r.ok || resp.trim() !== "ok") {
+            throw new Error(resp);
         }
 
-        // QUITAR — mensaje con nombre exacto
-        else if(accion === "quitar"){
-            notificar(`Módulo ${data.modulo} eliminado`, "error", () => location.reload());
+        return resp;
+    })
+
+    .then(() => {
+
+        let mensaje = "Operación realizada correctamente";
+
+        if (accion === "agregar") {
+            mensaje = `Módulo ${data.modulo} agregado`;
         }
 
-        // ORDEN — mensaje simple
-        else if(accion === "orden"){
-            notificar(`Orden de módulos guardada`, "ok", () => location.reload());
+        if (accion === "habilitar") {
+            mensaje = `Módulo ${data.modulo} habilitado`;
         }
+
+        if (accion === "deshabilitar") {
+            mensaje = `Módulo ${data.modulo} deshabilitado`;
+        }
+
+        if (accion === "orden") {
+            mensaje = "Orden de módulos guardado";
+        }
+
+        notificar(mensaje, "ok", () => location.reload());
 
     })
+
     .catch(err => {
+
         console.error(err);
-        notificar("Error en la petición: " + (err.message || "network"), "error");
+
+        notificar(
+            err.message || "Error en la petición",
+            "error"
+        );
+
     });
 }
 
+// ----------------------------------------------
+// DRAG & DROP
+// ----------------------------------------------
 
-// --- DRAG & DROP ---
 let dragItem = null;
 
-function actualizarListeners() {
-    // (por si se re-renderiza la lista en el futuro)
-    document.querySelectorAll(".modulo").forEach(el=>{
-        // aseguramos listeners en cada elemento (no duplicar)
-        el.removeEventListener("dragstart", handleDragStart);
-        el.removeEventListener("dragend", handleDragEnd);
-        el.addEventListener("dragstart", handleDragStart);
-        el.addEventListener("dragend", handleDragEnd);
-    });
-}
-
-function handleDragStart(e){
+function handleDragStart() {
     dragItem = this;
     this.classList.add("dragging");
 }
-function handleDragEnd(e){
-    if (this) this.classList.remove("dragging");
+
+function handleDragEnd() {
+    this.classList.remove("dragging");
     dragItem = null;
 }
 
-actualizarListeners();
-
-lista.addEventListener("dragover", e=>{
-    e.preventDefault();
-    const after = [...lista.querySelectorAll(".modulo:not(.dragging)")].find(item => {
-        return e.clientY <= item.offsetTop + item.offsetHeight/2;
-    });
-    if(after && dragItem) lista.insertBefore(dragItem, after);
-    else if(dragItem) lista.appendChild(dragItem);
+document.querySelectorAll(".modulo").forEach(el => {
+    el.addEventListener("dragstart", handleDragStart);
+    el.addEventListener("dragend", handleDragEnd);
 });
 
-lista.addEventListener("drop", ()=>{
-    // construir array de orden actual
-    const orden = [...lista.querySelectorAll(".modulo")].map(el=>el.dataset.modulo);
+lista.addEventListener("dragover", e => {
 
-    // enviar mediante la función única (maneja arrays)
-    enviar("orden", { orden: orden });
+    e.preventDefault();
+
+    const after = [...lista.querySelectorAll(".modulo:not(.dragging)")].find(item => {
+        return e.clientY <= item.offsetTop + item.offsetHeight / 2;
+    });
+
+    if (after && dragItem) {
+        lista.insertBefore(dragItem, after);
+    } else if (dragItem) {
+        lista.appendChild(dragItem);
+    }
+});
+
+lista.addEventListener("drop", () => {
+
+    const orden = [...lista.querySelectorAll(".modulo")]
+        .map(el => el.dataset.modulo);
+
+    enviar("orden", { orden });
+
 });
 
 })();
